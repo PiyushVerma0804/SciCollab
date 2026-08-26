@@ -29,11 +29,58 @@ import logger from './src/utils/logger.js';
 // Initialize express app
 const app = express();
 
+// Enable trust proxy in production (for cloud reverse proxies e.g. Render, Railway, AWS ALB, Vercel)
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1);
+}
+
 // Create HTTP server
 const server = http.createServer(app);
 
-// Setup WebSocket server
-const { io } = setupSocketServer(server);
+// CORS helper: Parse allowed origins from FRONTEND_URL
+const getAllowedOrigins = () => {
+  const envOrigins = (process.env.FRONTEND_URL || '')
+    .split(',')
+    .map(url => url.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const defaultOrigins = [
+    'http://localhost:5173',
+    'http://localhost:5174',
+    'http://127.0.0.1:5173',
+    'http://127.0.0.1:5174'
+  ];
+
+  return Array.from(new Set([...envOrigins, ...defaultOrigins]));
+};
+
+// Unified CORS origin validator for Express and Socket.IO
+const corsOriginChecker = (origin, callback) => {
+  // Allow requests with no origin (mobile apps, curl, server-to-server, health probes)
+  if (!origin) return callback(null, true);
+
+  const normalizedOrigin = origin.replace(/\/+$/, '');
+
+  // In non-production, allow any localhost/127.0.0.1 origin
+  if (process.env.NODE_ENV !== 'production') {
+    if (
+      normalizedOrigin.startsWith('http://localhost:') ||
+      normalizedOrigin.startsWith('http://127.0.0.1:')
+    ) {
+      return callback(null, true);
+    }
+  }
+
+  const allowed = getAllowedOrigins();
+  if (allowed.includes(normalizedOrigin)) {
+    return callback(null, true);
+  }
+
+  callback(new Error(`Origin ${origin} not allowed by CORS`));
+};
+
+// Setup WebSocket server with unified origin validation
+const { io } = setupSocketServer(server, corsOriginChecker);
 
 // Initialize socket handlers
 initializeSocketHandlers(io);
@@ -42,35 +89,12 @@ initializeDrawHandlers(io);
 // Make io accessible to routes
 app.set('io', io);
 
-// Middleware
+// Security Headers
 app.use(helmet());
 
-// CORS configuration
+// Express CORS configuration
 const corsOptions = {
-  origin: function (origin, callback) {
-    // Allow requests with no origin (mobile apps, curl, etc.)
-    if (!origin) return callback(null, true);
-    
-    // In development, allow any localhost port
-    if (process.env.NODE_ENV !== 'production') {
-      if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
-        return callback(null, true);
-      }
-    }
-    
-    // In production, only allow configured frontend URL
-    const allowedOrigins = [
-      process.env.FRONTEND_URL,
-      'http://localhost:5173',
-      'http://localhost:5174'
-    ].filter(Boolean);
-    
-    if (allowedOrigins.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
-    }
-  },
+  origin: corsOriginChecker,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
@@ -87,7 +111,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Rate limiting (more lenient in development)
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'production' ? 100 : 1000, // 1000 in dev, 100 in prod
+  max: process.env.NODE_ENV === 'production' ? 100 : 1000,
   message: 'Too many requests from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
@@ -98,7 +122,7 @@ app.use('/api/', limiter);
 // Upload rate limiting (more restrictive)
 const uploadLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: process.env.NODE_ENV === 'production' ? 10 : 50, // 50 in dev, 10 in prod
+  max: process.env.NODE_ENV === 'production' ? 10 : 50,
   message: 'Too many file uploads, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
@@ -106,11 +130,26 @@ const uploadLimiter = rateLimit({
 
 app.use('/api/files/upload', uploadLimiter);
 
-// Health check
+// Liveness check (lightweight, responds 200 if process is up)
 app.get('/health', (req, res) => {
-  res.json({ 
+  const isDbConnected = mongoose.connection.readyState === 1;
+  res.status(200).json({ 
     success: true, 
-    message: 'Server is running',
+    status: 'ok',
+    uptime: Math.floor(process.uptime()),
+    database: isDbConnected ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Readiness / API Health check (verifies database connectivity)
+app.get(['/api/health', '/health/ready'], (req, res) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  res.status(isDbConnected ? 200 : 503).json({ 
+    success: isDbConnected, 
+    status: isDbConnected ? 'ok' : 'degraded',
+    uptime: Math.floor(process.uptime()),
+    database: isDbConnected ? 'connected' : 'disconnected',
     timestamp: new Date().toISOString()
   });
 });
@@ -131,61 +170,55 @@ app.use(errorHandler);
 const connectDB = async () => {
   try {
     const mongoUri = process.env.MONGO_URI || 'mongodb://localhost:27017/vizdb';
-    console.log('Connecting to MongoDB:', mongoUri);
+    logger.info('Connecting to MongoDB database...');
     
     await mongoose.connect(mongoUri, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000
     });
     logger.info('MongoDB connected successfully');
   } catch (error) {
-    logger.error('MongoDB connection error:', error);
-    process.exit(1);
+    logger.error('MongoDB connection error:', error.message);
+    if (process.env.NODE_ENV === 'production') {
+      logger.error('Database connection failed. Please verify MONGO_URI, network egress, and IP whitelist.');
+    }
   }
-};
-  
-// Connect to database
-connectDB();
-
-// Handle MongoDB connection events
-mongoose.connection.on('disconnected', () => {
-  logger.warn('MongoDB disconnected');
-});
-
-mongoose.connection.on('error', (err) => {
-  logger.error('MongoDB error:', err);
-});
-
-// Start the server
+// Start the server (only if not running under test suite)
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  logger.info(`Server running on port ${PORT}`);
-  logger.info(`API URL: http://localhost:${PORT}/api`);
-  logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
-  logger.info(`Frontend URL: ${process.env.FRONTEND_URL || 'http://localhost:5173'}`);
-});
+if (process.env.NODE_ENV !== 'test') {
+  connectDB();
+  server.listen(PORT, '0.0.0.0', () => {
+    logger.info(`Server running on port ${PORT}`);
+    logger.info(`Environment: ${process.env.NODE_ENV || 'development'}`);
+    logger.info(`Allowed Origins: ${getAllowedOrigins().join(', ')}`);
+  });
+}
 
-// Graceful shutdown
-process.on('SIGTERM', () => {
-  logger.info('SIGTERM signal received: closing HTTP server');
+// Graceful shutdown handling
+const handleGracefulShutdown = (signal) => {
+  logger.info(`${signal} signal received: closing HTTP and WebSocket server`);
   server.close(() => {
     logger.info('HTTP server closed');
-    mongoose.connection.close(false, () => {
+    mongoose.connection.close(false).then(() => {
       logger.info('MongoDB connection closed');
       process.exit(0);
+    }).catch((err) => {
+      logger.error('Error closing MongoDB connection:', err);
+      process.exit(1);
     });
   });
+};
+
+process.on('SIGTERM', () => handleGracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => handleGracefulShutdown('SIGINT'));
+
+process.on('unhandledRejection', (reason, promise) => {
+  logger.error('Unhandled Promise Rejection:', reason);
 });
 
-process.on('SIGINT', () => {
-  logger.info('SIGINT signal received: closing HTTP server');
-  server.close(() => {
-    logger.info('HTTP server closed');
-    mongoose.connection.close(false, () => {
-      logger.info('MongoDB connection closed');
-      process.exit(0);
-    });
-  });
+process.on('uncaughtException', (error) => {
+  logger.error('Uncaught Exception:', error);
+  setTimeout(() => process.exit(1), 1000);
 });
 
 export default app;

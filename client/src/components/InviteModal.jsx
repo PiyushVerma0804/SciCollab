@@ -1,9 +1,7 @@
 import { useState, useEffect } from 'react';
 import { X, Copy, Mail, Link as LinkIcon, Check, Trash2, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
-import axios from 'axios';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { sessionAPI } from '../utils/api';
 
 const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
   const [email, setEmail] = useState('');
@@ -22,11 +20,8 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
 
   const loadInvitations = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const response = await axios.get(`${API_URL}/sessions/${sessionId}/invitations`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setInvitations(response.data.data.invitations);
+      const response = await sessionAPI.getInvitations(sessionId);
+      setInvitations(response.data.data.invitations || []);
     } catch (error) {
       console.error('Failed to load invitations:', error);
     }
@@ -38,12 +33,12 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
     
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      const response = await axios.post(
-        `${API_URL}/sessions/${sessionId}/invite`,
-        { email: email || null, role, expiresInHours, maxUses: 1 },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const response = await sessionAPI.createInvite(sessionId, {
+        email: email || null,
+        role,
+        expiresInHours,
+        maxUses: 1
+      });
       
       const invitation = response.data.data.invitation;
       setCurrentInvite(invitation);
@@ -68,11 +63,7 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
     if (!confirm('Are you sure you want to revoke this invitation?')) return;
     
     try {
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/sessions/invitations/${invitationId}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      
+      await sessionAPI.revokeInvitation(invitationId);
       setInvitations(invitations.filter(inv => inv._id !== invitationId));
       toast.success('Invitation revoked');
     } catch (error) {
@@ -90,6 +81,8 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
   };
 
   if (!isOpen) return null;
+
+  const activeShareUrl = currentInvite?.inviteUrl || `${window.location.origin}/session/${sessionId}`;
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
@@ -221,7 +214,7 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
             <div className="space-y-2">
               <button
                 onClick={() => {
-                  const message = `Join my 3D collaboration session: ${sessionName}\n${shareUrl}`;
+                  const message = `Join my 3D collaboration session: ${sessionName}\n${activeShareUrl}`;
                   const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
                   window.open(whatsappUrl, '_blank');
                 }}
@@ -232,7 +225,7 @@ const InviteModal = ({ isOpen, onClose, sessionId, sessionName }) => {
               <button
                 onClick={() => {
                   const subject = encodeURIComponent(`Join my 3D collaboration session: ${sessionName}`);
-                  const body = encodeURIComponent(`I'd like to invite you to collaborate on a 3D model.\n\nSession: ${sessionName}\nJoin here: ${shareUrl}`);
+                  const body = encodeURIComponent(`I'd like to invite you to collaborate on a 3D model.\n\nSession: ${sessionName}\nJoin here: ${activeShareUrl}`);
                   window.location.href = `mailto:?subject=${subject}&body=${body}`;
                 }}
                 className="w-full px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors text-sm"

@@ -111,38 +111,29 @@ export const downloadFromGridFS = async (fileId) => {
 
 // Delete file from GridFS
 export const deleteFromGridFS = async (fileId) => {
-  return new Promise((resolve, reject) => {
-    try {
-      const bucket = getGridFSBucket();
-      bucket.delete(fileId, (error) => {
-        if (error) {
-          reject(error);
-        } else {
-          resolve();
-        }
-      });
-    } catch (error) {
-      reject(error);
-    }
-  });
+  try {
+    const bucket = getGridFSBucket();
+    const objId = typeof fileId === 'string' ? new mongoose.Types.ObjectId(fileId) : fileId;
+    return await bucket.delete(objId);
+  } catch (error) {
+    logger.error('GridFS delete error:', error);
+    throw error;
+  }
 };
 
 // Get file info from GridFS
 export const getFileInfo = async (fileId) => {
-  return new Promise((resolve, reject) => {
-    try {
-      const bucket = getGridFSBucket();
-      bucket.find({ _id: fileId }).toArray((error, files) => {
-        if (error) {
-          reject(error);
-        } else if (files.length === 0) {
-          reject(new Error('File not found'));
-        } else {
-          resolve(files[0]);
-        }
-      });
-    } catch (error) {
-      reject(error);
+  try {
+    const bucket = getGridFSBucket();
+    const objId = typeof fileId === 'string' ? new mongoose.Types.ObjectId(fileId) : fileId;
+    const files = await bucket.find({ _id: objId }).toArray();
+    if (!files || files.length === 0) {
+      throw new Error('File not found');
     }
-  });
+    return files[0];
+  } catch (error) {
+    logger.error('GridFS getFileInfo error:', error);
+    throw error;
+  }
 };
+

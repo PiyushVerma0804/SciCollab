@@ -622,7 +622,11 @@ export const createInvitation = async (req, res) => {
     await invitation.save();
 
     // Generate invitation URL
-    const inviteUrl = `${process.env.FRONTEND_URL}/join/${token}`;
+    const primaryFrontendUrl = (process.env.FRONTEND_URL || 'http://localhost:5173')
+      .split(',')[0]
+      .trim()
+      .replace(/\/+$/, '');
+    const inviteUrl = `${primaryFrontendUrl}/join/${token}`;
 
     res.status(201).json({
       success: true,

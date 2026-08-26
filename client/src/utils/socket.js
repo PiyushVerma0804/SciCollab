@@ -1,6 +1,12 @@
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+export const getSocketUrl = () => {
+  const envUrl = import.meta.env.VITE_SOCKET_URL || import.meta.env.VITE_API_URL;
+  if (!envUrl) return 'http://localhost:5000';
+  return envUrl.trim().replace(/\/api\/?$/, '').replace(/\/+$/, '');
+};
+
+const SOCKET_URL = getSocketUrl();
 
 let socket = null;
 

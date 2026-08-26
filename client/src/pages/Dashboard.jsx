@@ -6,9 +6,6 @@ import CosmicBackground from '../components/CosmicBackground';
 import { fileAPI, sessionAPI } from '../utils/api';
 import useAuthStore from '../store/authStore';
 import toast from 'react-hot-toast';
-import axios from 'axios';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -143,16 +140,10 @@ const Dashboard = () => {
       // Extract token from URL if full URL is pasted
       let tokenToUse = inviteToken.trim();
       if (tokenToUse.includes('/join/')) {
-        // Extract token from URL like: http://localhost:5173/join/abc123...
         tokenToUse = tokenToUse.split('/join/').pop();
       }
       
-      const token = localStorage.getItem('token');
-      const response = await axios.post(
-        `${API_URL}/sessions/join/${tokenToUse}`,
-        {},
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const response = await sessionAPI.joinViaToken(tokenToUse);
 
       const session = response.data.data.session;
       toast.success(`Joined session: ${session.name}`);
@@ -170,17 +161,10 @@ const Dashboard = () => {
     
     try {
       setGeneratingInvite(true);
-      const response = await axios.post(
-        `${API_URL}/sessions/${sessionId}/invite`,
-        {},
-        {
-          headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`
-          }
-        }
-      );
+      const response = await sessionAPI.createInvite(sessionId, {});
       
-      const inviteUrl = `${window.location.origin}/join/${response.data.data.token}`;
+      const token = response.data.data.invitation?.token || response.data.data.token;
+      const inviteUrl = response.data.data.invitation?.inviteUrl || `${window.location.origin}/join/${token}`;
       await navigator.clipboard.writeText(inviteUrl);
       setCopiedInvite(sessionId);
       toast.success('Invite link copied to clipboard!');

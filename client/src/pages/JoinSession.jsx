@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
 import toast from 'react-hot-toast';
 import { Loader2, AlertCircle } from 'lucide-react';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { sessionAPI } from '../utils/api';
 
 const JoinSession = () => {
   const { token } = useParams();
@@ -26,11 +24,7 @@ const JoinSession = () => {
         return;
       }
 
-      const response = await axios.post(
-        `${API_URL}/sessions/join/${token}`,
-        {},
-        { headers: { Authorization: `Bearer ${authToken}` } }
-      );
+      const response = await sessionAPI.joinViaToken(token);
 
       const session = response.data.data.session;
       setStatus('success');

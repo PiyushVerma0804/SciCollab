@@ -1,6 +1,13 @@
 import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const getApiBaseUrl = () => {
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (!envUrl) return 'http://localhost:5000/api';
+  const cleaned = envUrl.trim().replace(/\/+$/, '');
+  return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+};
+
+export const API_URL = getApiBaseUrl();
 
 // Create axios instance
 const api = axios.create({
@@ -73,6 +80,10 @@ export const sessionAPI = {
   getMySessions: () => api.get('/sessions/my-sessions'),
   getById: (sessionId) => api.get(`/sessions/${sessionId}`),
   join: (sessionId, role = 'viewer') => api.post(`/sessions/${sessionId}/join`, { role }),
+  joinViaToken: (token) => api.post(`/sessions/join/${token}`, {}),
+  createInvite: (sessionId, data = {}) => api.post(`/sessions/${sessionId}/invite`, data),
+  getInvitations: (sessionId) => api.get(`/sessions/${sessionId}/invitations`),
+  revokeInvitation: (invitationId) => api.delete(`/sessions/invitations/${invitationId}`),
   save: (sessionId, data) => api.post(`/sessions/${sessionId}/save`, data),
   getAnnotations: (sessionId) => api.get(`/sessions/${sessionId}/annotations`),
   delete: (sessionId) => api.delete(`/sessions/${sessionId}`),

@@ -1,5 +1,5 @@
 import multer from 'multer';
-import { GridFsStorage } from 'multer-gridfs-storage';
+import mongoose from 'mongoose';
 import path from 'path';
 import crypto from 'crypto';
 import logger from './logger.js';

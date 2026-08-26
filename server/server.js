@@ -183,6 +183,8 @@ const connectDB = async () => {
       logger.error('Database connection failed. Please verify MONGO_URI, network egress, and IP whitelist.');
     }
   }
+};
+
 // Start the server (only if not running under test suite)
 const PORT = process.env.PORT || 5000;
 if (process.env.NODE_ENV !== 'test') {
